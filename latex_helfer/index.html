@@ -1,0 +1,197 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LaTeX-Helfer</title>
+<style>
+  :root { --accent: #b45309; --bg: #faf7f0; --panel: #fff; --border: #e2ddd2; }
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: Georgia, 'Times New Roman', serif; background: var(--bg); color: #2c2a26; }
+  header { padding: 1.2rem 2rem; border-bottom: 1px solid var(--border); background: var(--panel); }
+  header h1 { margin: 0; font-size: 1.4rem; }
+  header h1 em { color: var(--accent); font-style: italic; }
+  main { display: grid; grid-template-columns: 320px 1fr; gap: 1.2rem; padding: 1.2rem 2rem; align-items: start; }
+  .panel { background: var(--panel); border: 1px solid var(--border); border-radius: 8px; padding: 1rem; }
+  h2 { font-size: 1rem; margin: 0 0 .7rem; }
+  button { font: inherit; padding: .45rem .9rem; border: 1px solid var(--accent); background: var(--accent); color: #fff; border-radius: 6px; cursor: pointer; }
+  button.secondary { background: #fff; color: var(--accent); }
+  button:disabled { opacity: .5; cursor: wait; }
+  input[type=file] { width: 100%; margin-bottom: .6rem; }
+  ul#projects { list-style: none; margin: .8rem 0 0; padding: 0; }
+  ul#projects li { padding: .5rem .4rem; border-top: 1px solid var(--border); cursor: pointer; font-size: .92rem; }
+  ul#projects li:hover, ul#projects li.active { background: #f5efe2; }
+  ul#projects .status { color: #777; font-size: .8rem; display: block; }
+  textarea { width: 100%; height: 420px; font-family: 'Courier New', monospace; font-size: .85rem; border: 1px solid var(--border); border-radius: 6px; padding: .6rem; }
+  .toolbar { display: flex; flex-wrap: wrap; gap: .5rem; margin: .7rem 0; }
+  pre#log { background: #1f1d1a; color: #e8e4da; padding: .8rem; border-radius: 6px; max-height: 240px; overflow: auto; font-size: .8rem; white-space: pre-wrap; }
+  .links a { margin-right: 1rem; color: var(--accent); }
+  .imgs { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .5rem; }
+  .imgs img { max-height: 80px; border: 1px solid var(--border); border-radius: 4px; }
+  .hint { color: #777; font-size: .85rem; }
+  .badge { display: inline-block; padding: .1rem .5rem; border-radius: 99px; font-size: .75rem; background: #f0e9da; }
+</style>
+</head>
+<body>
+<header><h1>LaTeX-<em>Helfer</em> — PDF mit Matheaufgaben → sauberer LaTeX-Code</h1></header>
+<main>
+  <div>
+    <div class="panel">
+      <h2>1 · PDF hochladen</h2>
+      <input type="file" id="file" accept="application/pdf">
+      <button id="uploadBtn">Hochladen</button>
+      <ul id="projects"></ul>
+    </div>
+  </div>
+  <div>
+    <div class="panel" id="detail" style="display:none">
+      <h2 id="title"></h2>
+      <span class="badge" id="status"></span>
+      <div class="toolbar">
+        <button id="convertBtn">2 · Nach LaTeX konvertieren</button>
+        <button id="saveBtn" class="secondary">Speichern</button>
+        <button id="compileBtn" class="secondary">3 · PDF erzeugen</button>
+        <button id="verifyBtn">4 · Überprüfen &amp; korrigieren</button>
+        <button id="zipBtn" class="secondary">ZIP herunterladen</button>
+      </div>
+      <div class="links" id="links"></div>
+      <div class="imgs" id="imgs"></div>
+      <textarea id="tex" spellcheck="false" placeholder="Hier erscheint der LaTeX-Code …"></textarea>
+      <h2 style="margin-top:.8rem">Protokoll</h2>
+      <pre id="log">Bereit.</pre>
+    </div>
+    <div class="panel hint" id="placeholder">
+      Lade links ein PDF hoch und wähle dann das Projekt aus.<br><br>
+      Ablauf: <b>Hochladen → Konvertieren → PDF erzeugen → Überprüfen</b>.
+      Bei der Überprüfung wird das erzeugte PDF Seite für Seite mit dem
+      Original verglichen und der LaTeX-Code bei Abweichungen automatisch
+      korrigiert.
+    </div>
+  </div>
+</main>
+<script>
+const $ = id => document.getElementById(id);
+let current = null;
+
+async function api(path, opts = {}) {
+  const res = await fetch(path, opts);
+  if (!res.ok) {
+    let msg = res.statusText;
+    try { msg = (await res.json()).detail || msg; } catch {}
+    throw new Error(msg);
+  }
+  return res.json();
+}
+function log(msg) { $('log').textContent += '\n' + msg; $('log').scrollTop = 1e9; }
+function setLog(msg) { $('log').textContent = msg; }
+function busy(on) { document.querySelectorAll('button').forEach(b => b.disabled = on); }
+
+async function refreshList() {
+  const projects = await api('/api/projects');
+  const ul = $('projects');
+  ul.innerHTML = '';
+  for (const p of projects) {
+    const li = document.createElement('li');
+    li.innerHTML = `<b>${p.filename}</b><span class="status">${p.status} · ${p.pages ?? '?'} Seiten · ${(p.images||[]).length} Bilder</span>`;
+    li.className = p.id === current ? 'active' : '';
+    li.onclick = () => openProject(p.id);
+    ul.appendChild(li);
+  }
+}
+
+async function openProject(id) {
+  current = id;
+  const p = await api('/api/projects/' + id);
+  $('detail').style.display = '';
+  $('placeholder').style.display = 'none';
+  $('title').textContent = p.filename;
+  $('status').textContent = p.status;
+  $('tex').value = p.tex || '';
+  const links = [`<a href="/api/projects/${id}/file/original.pdf" target="_blank">Original-PDF</a>`];
+  if (p.has_output) links.push(`<a href="/api/projects/${id}/file/output.pdf" target="_blank">Erzeugtes PDF</a>`);
+  $('links').innerHTML = links.join('');
+  $('imgs').innerHTML = (p.images || []).map(i =>
+    `<img src="/api/projects/${id}/images/${i.name}" title="images/${i.name} (Seite ${i.page})">`).join('');
+  setLog('Projekt geladen.');
+  refreshList();
+}
+
+$('uploadBtn').onclick = async () => {
+  const f = $('file').files[0];
+  if (!f) return alert('Bitte zuerst eine PDF-Datei auswählen.');
+  busy(true);
+  try {
+    const fd = new FormData();
+    fd.append('file', f);
+    const p = await api('/api/projects', { method: 'POST', body: fd });
+    await refreshList();
+    await openProject(p.id);
+    log(`Hochgeladen: ${p.pages} Seiten, ${p.images.length} Bilder extrahiert.`);
+  } catch (e) { alert(e.message); }
+  busy(false);
+};
+
+$('convertBtn').onclick = async () => {
+  busy(true);
+  setLog('Konvertiere PDF nach LaTeX – das kann einige Minuten dauern …');
+  try {
+    const r = await api(`/api/projects/${current}/convert`, { method: 'POST' });
+    $('tex').value = r.tex;
+    log('Konvertierung abgeschlossen. Jetzt "PDF erzeugen" oder direkt "Überprüfen".');
+  } catch (e) { log('FEHLER: ' + e.message); }
+  busy(false);
+  openProject(current);
+};
+
+$('saveBtn').onclick = async () => {
+  await api(`/api/projects/${current}/tex`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tex: $('tex').value }),
+  });
+  log('LaTeX-Code gespeichert.');
+};
+
+$('compileBtn').onclick = async () => {
+  busy(true);
+  await $('saveBtn').onclick();
+  setLog('Kompiliere …');
+  try {
+    const r = await api(`/api/projects/${current}/compile`, { method: 'POST' });
+    if (r.tex) $('tex').value = r.tex;
+    (r.fix_log || []).forEach(log);
+    log(r.success ? 'Kompilierung erfolgreich.' : 'Kompilierung fehlgeschlagen:\n' + r.log);
+  } catch (e) { log('FEHLER: ' + e.message); }
+  busy(false);
+  openProject(current);
+};
+
+$('verifyBtn').onclick = async () => {
+  busy(true);
+  await api(`/api/projects/${current}/tex`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ tex: $('tex').value }),
+  });
+  setLog('Überprüfung läuft (Kompilieren + Seitenvergleich mit dem Original) – das kann mehrere Minuten dauern …');
+  try {
+    const r = await api(`/api/projects/${current}/verify`, { method: 'POST' });
+    if (r.tex) $('tex').value = r.tex;
+    (r.log || []).forEach(log);
+    for (const round of r.rounds || []) {
+      log(`Runde ${round.round}: ${round.status}`);
+      (round.issues || []).forEach(i => log('  • ' + i));
+    }
+    log('ERGEBNIS: ' + r.message);
+    if (r.compile_log) log(r.compile_log);
+  } catch (e) { log('FEHLER: ' + e.message); }
+  busy(false);
+  openProject(current);
+};
+
+$('zipBtn').onclick = () => { window.location = `/api/projects/${current}/download`; };
+
+refreshList();
+</script>
+</body>
+</html>
